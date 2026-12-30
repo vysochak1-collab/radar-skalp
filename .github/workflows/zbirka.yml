@@ -1,0 +1,33 @@
+name: Збірка й реліз
+# Нова версія: змініть versionCode і versionName в app/build.gradle.kts та надішліть у main. Реліз з APK з'явиться сам, якщо в налаштуваннях репозиторію є секрети KLIUCH_B64 і KLIUCH_PAROL; без них лише проганяються тести.
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: write }
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      KLIUCH_PAROL: ${{ secrets.KLIUCH_PAROL }}
+      LC_ALL: C.UTF-8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Ключ підпису
+        env: { KLIUCH: '${{ secrets.KLIUCH_B64 }}' }
+        run: if [ -n "$KLIUCH" ]; then echo "$KLIUCH" | base64 -d > kliuch.jks; fi
+      - run: chmod +x gradlew
+      - run: ./gradlew :core:test :app:testDebugUnitTest :app:assembleRelease
+      - run: cp app/build/outputs/apk/release/app-release.apk Radar-Skalp.apk
+      - uses: actions/upload-artifact@v4
+        if: ${{ hashFiles('kliuch.jks') != '' }}
+        with: { name: Radar-Skalp, path: Radar-Skalp.apk }
+      - name: Реліз, якщо версія нова
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          v=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          if [ ! -f kliuch.jks ]; then echo "Немає ключа підпису: реліз не створюю"; exit 0; fi
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v уже випущено"; exit 0; fi
+          gh release create "v$v" Radar-Skalp.apk --title "Радар Скальп $v" --notes-file ZMINY.md --target "$GITHUB_SHA"

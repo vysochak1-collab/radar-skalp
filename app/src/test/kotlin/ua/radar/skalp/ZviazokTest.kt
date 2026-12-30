@@ -1,0 +1,38 @@
+package ua.radar.skalp
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import ua.radar.core.Shi
+import ua.radar.core.Tf
+import java.io.File
+import java.util.concurrent.ConcurrentLinkedQueue
+
+@RunWith(RobolectricTestRunner::class) @Config(sdk = [34], application = android.app.Application::class)
+class ZviazokTest { @get:Rule val dir = TemporaryFolder(); private val end = 1_798_300_800L
+    /** Несправжня біржа: віддає рівно ті години, які просять, крім монет зі списку dead. */
+    private fun web(asked: ConcurrentLinkedQueue<String>, dead: Set<String> = emptySet()): (String) -> String? = { u -> asked += u; val q = { k: String -> Regex("[?&]$k=(\\d+)").find(u)!!.groupValues[1].toLong() }; val c = Regex("/kline/([A-Z]+)_USDT").find(u)?.groupValues?.get(1)
+        if (c == null || c in dead) null else { val s = if ("Day1" in u) 86400L else 3600L; val t = generateSequence((q("start") + s - 1) / s * s) { it + s }.takeWhile { it <= q("end") }.toList(); val p = t.map { 100.0 + it / s % 7 }; """{"data":{"time":$t,"open":$p,"high":${p.map { it + 1 }},"low":${p.map { it - 1 }},"close":$p,"vol":$p}}""" } }
+    private fun hourly(q: Collection<String>) = q.filter { "Min60" in it && "index_price" !in it }
+    @Test fun `після невдачі докачує лише те, чого бракує, а щогодини - лише хвіст`() { val f = File(dir.root, "s.bin"); val a = ConcurrentLinkedQueue<String>(); val shown = MIND_COINS
+        assertNull(Dzherela(web(a, setOf("SOL")), Zapas(f)) {}.load(end, shown)); assertEquals("SOL двічі", 21, hourly(a).size)
+        val b = ConcurrentLinkedQueue<String>(); val r = Dzherela(web(b), Zapas(f)) {}.load(end, shown)!!; assertEquals(1, hourly(b).size); assertTrue("SOL_USDT" in hourly(b)[0]); assertEquals("дні лише для SOL", 1, b.count { "Day1" in it })
+        val c = ConcurrentLinkedQueue<String>(); val x = Dzherela(web(c), Zapas(f)) {}.load(end + 3600, shown)!!; assertEquals(20, hourly(c).size); assertTrue(hourly(c).all { "start=${end - 3 * 3600}" in it }); assertEquals(0, c.count { "Day1" in it })
+        val whole = Dzherela(web(ConcurrentLinkedQueue())) {}.load(end + 3600, shown)!!; for (i in Shi.COINS.indices) { assertEquals(whole.feed.coins[i].c.toList(), x.feed.coins[i].c.toList()); assertEquals(whole.feed.coins[i].mark.toList(), x.feed.coins[i].mark.toList()); assertEquals(whole.feed.coins[i].days.c.toList(), x.feed.coins[i].days.c.toList()) }; assertEquals(r.feed.coins[0].c.last(), x.feed.coins[0].c[Dzherela.HOURS - 2], 0.0) }
+    @Test fun `без кількох монет можна, без BTC ні`() { val q = ConcurrentLinkedQueue<String>(); val r = Dzherela(web(q, setOf("SOL", "WLD"))) {}.load(end, MIND_COINS, 5)!!; assertTrue(r.feed.coins[Shi.COINS.indexOf("SOL")].c.last().isNaN()); assertEquals(.9, r.sources.getValue("Свічки MEXC"), 1e-9); assertNull(Dzherela(web(q, setOf("BTC"))) {}.load(end, MIND_COINS, 5)) }
+    @Test fun `пошкоджений запас не заважає`() { val f = File(dir.root, "s.bin"); f.writeText("сміття"); assertNotNull(Dzherela(web(ConcurrentLinkedQueue()), Zapas(f)) {}.load(end, MIND_COINS)) }
+    @Test fun `повільні необов'язкові джерела не затримують`() { val w = web(ConcurrentLinkedQueue()); val a = System.nanoTime(); assertNotNull(Dzherela({ u -> if ("binance" in u || "deribit" in u) { Thread.sleep(60_000); null } else w(u) }, Zapas(null), 1500) {}.load(end, MIND_COINS)); assertTrue((System.nanoTime() - a) / 1e9 < 8) }
+    @Test fun `версії й реліз`() { assertTrue(Onovlennia.newer("2.10", "2.9")); assertTrue(Onovlennia.newer("v3.0", "2.2")); assertFalse(Onovlennia.newer("2.2", "2.2")); assertFalse(Onovlennia.newer("2.1.9", "2.2"))
+        val r = { u: String -> """{"tag_name":"v2.3","body":"Нове","assets":[{"name":"Radar-Skalp.apk","size":16000000,"digest":"sha256:ab","browser_download_url":"$u"}]}""" }; assertEquals(Fresh("2.3", "Нове", "https://github.com/${Onovlennia.REPO}/releases/download/v2.3/Radar-Skalp.apk", 16000000, "ab"), Onovlennia.parse(r("https://github.com/${Onovlennia.REPO}/releases/download/v2.3/Radar-Skalp.apk"))); assertNull("чужа адреса", Onovlennia.parse(r("https://example.com/Radar-Skalp.apk"))) }
+    /** Через справжню мережу: перша адреса мертва, друга віддає чужу сторінку, третя — біржа. */
+    @Test fun `наживо переходить на робочу адресу`() { assumeTrue(System.getenv("RADAR_LIVE") != null); val old = Net.hosts; try { Net.hosts = listOf("nemaie.invalid", "github.com", "contract.mexc.co"); Net.host = "nemaie.invalid"; val b = Net.candles("BTC", Tf.H1, 10); assertNotNull(Net.trouble + " " + Net.host + Net.hosts.map { Net.check("https://$it/api/v1/contract/ping") }, b); assertEquals("contract.mexc.co", Net.host); assertEquals("", Net.trouble); Net.hosts = listOf("nemaie.invalid"); Net.host = "nemaie.invalid"; Thread.sleep(3100); assertNull(Net.candles("BTC", Tf.H1, 10)); assertTrue(Net.trouble, Net.trouble.isNotEmpty()); println("причина: ${Net.trouble}") } finally { Net.hosts = old; Net.host = old[0]; Thread.sleep(3100); Net.race() } }
+}
