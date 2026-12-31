@@ -25,12 +25,25 @@ object Net {
     @Volatile var trouble = ""; private set
     // IPv4 спершу: на частині мобільних мереж IPv6 є лише на папері, і кожен запит чекав би на нього до кінця.
     private val v4 = object : okhttp3.Dns { override fun lookup(hostname: String) = okhttp3.Dns.SYSTEM.lookup(hostname).sortedBy { if (it is java.net.Inet4Address) 0 else 1 } }
-    internal val http = OkHttpClient.Builder().dns(v4).connectTimeout(5, TimeUnit.SECONDS).readTimeout(12, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
+    internal val http = OkHttpClient.Builder().dns(v4).connectTimeout(5, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).pingInterval(15, TimeUnit.SECONDS).build()
     private val quick = http.newBuilder().callTimeout(7, TimeUnit.SECONDS).build()
     private fun req(url: String) = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0 (Android)").build()
     private const val FIRST = "https://contract.mexc.com/"; private const val MX = FIRST + "api/v1/contract"
+    /** Обережне з'єднання: на кожен запит нове, без спільного каналу. Для мереж, де довгі відповіді завмирають посередині, а короткі проходять. */
+    private val thin = http.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).connectionPool(okhttp3.ConnectionPool(0, 1, TimeUnit.SECONDS)).readTimeout(7, TimeUnit.SECONDS).callTimeout(15, TimeUnit.SECONDS).build()
+    private val stuck: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private fun group(url: String) = url.substringAfter("://").substringBefore("/").let { if ("mexc" in it) "mexc" else it }
+    /** Чи завмирали відповіді цього сервера: тоді просимо малими порціями. */
+    fun careful(url: String = FIRST) = group(url) in stuck
+    /** Скільки свічок просити за раз. */
+    fun portion(url: String = FIRST) = if (careful(url)) 120 else 500
+    private val last = ThreadLocal<String>()
+    /** Чому не вдався останній запит цього потоку. */
+    fun why(): String = last.get().orEmpty()
     /** Один запит: тіло відповіді або причина невдачі. */
-    private fun once(c: OkHttpClient, url: String): Pair<String?, String> = try { c.newCall(req(url)).execute().use { r -> if (r.isSuccessful) r.body?.string() to "" else null to "сервер відповів помилкою ${r.code}" } } catch (e: Exception) { null to reason(e) }
+    private fun once(c: OkHttpClient, url: String): Pair<String?, String> = try { c.newCall(req(url)).execute().use { r -> if (r.isSuccessful) r.body?.string() to "" else null to "сервер відповів помилкою ${r.code}" } } catch (e: java.io.IOException) {
+        val alive = e !is java.net.UnknownHostException && e !is java.net.ConnectException && e !is javax.net.ssl.SSLException && e.message?.contains("connect") != true && e.message != "interrupted" && !Thread.currentThread().isInterrupted
+        if (alive && c !== quick) stuck += group(url); null to reason(e) } catch (e: Exception) { null to reason(e) }
     private var raced = 0L; private const val ALIEN = "замість біржі відповіла чужа сторінка"
     /** Перегони адрес: беремо ту, що відповіла першою; ту, що щойно підвела (bad), — лише коли інші мовчать. Перегони не частіше ніж раз на 3 секунди, між ними просто пробуємо наступну. */
     @Synchronized fun race(bad: String? = null): Boolean { if (bad != null && bad != host) return true
@@ -40,9 +53,15 @@ object Net {
         raced = System.nanoTime(); spare?.let { host = it }; trouble = if (spare != null) "" else why.ifEmpty { "сервер не відповів вчасно" }; return spare != null }
     /** Час відповіді кожної адреси, мс, або причина невдачі. Для перевірки зв'язку в «Опціях». */
     fun check(url: String): Pair<Long?, String> { val a = System.nanoTime(); val (s, why) = once(quick, url); return if (s != null) (System.nanoTime() - a) / 1_000_000 to "" else null to why }
+    /** Скільки кілобайтів і за який час прийшло: показує, чи проходять великі відповіді. */
+    fun big(): Pair<Long?, String> = check("https://$host/api/v1/contract/kline/BTC_USDT?interval=Min60&start=${System.currentTimeMillis() / 1000 - 2000 * 3600}")
     /** Запити до MEXC ідуть на робочу адресу. Не вийшло — шукаємо іншу й повторюємо; «забагато запитів» — чекаємо. */
-    internal fun get(url: String): String? { if (!url.startsWith(FIRST)) return once(http, url).first
-        var busy = 0; repeat(4) { k -> val h = host; val (s, why) = once(http, "https://$h/" + url.removePrefix(FIRST)); if (s != null && s.startsWith("{")) { if ("\"code\":510" !in s.take(200)) { trouble = ""; return s }; Thread.sleep(700L * ++busy) } else { if (Thread.currentThread().isInterrupted) return null; trouble = why.ifEmpty { ALIEN }; if (k >= 2 || !race(h)) return null } }; return null }
+    internal fun get(url: String): String? { last.set(""); if (!url.startsWith(FIRST)) { val (s, why) = once(if (careful(url)) thin else http, url); last.set(why); return s }
+        val was = careful(); var busy = 0; repeat(5) { k -> val h = host; val (s, why) = once(if (careful()) thin else http, "https://$h/" + url.removePrefix(FIRST)); val head = s?.take(300).orEmpty()
+            if (s != null && s.startsWith("{") && "\"success\":false" !in head) { trouble = ""; last.set(""); return s }
+            if (Thread.currentThread().isInterrupted) return null
+            val code = Regex("\"code\":(\\d+)").find(head)?.groupValues?.get(1); val text = if (code == "510") "біржа просить робити запити рідше" else if (code != null) "біржа відмовила, код $code" else why.ifEmpty { ALIEN }; last.set(text); trouble = text
+            if (code == "510") Thread.sleep(800L * ++busy) else if (code != null || k >= 3 || !race(h) || careful() && !was) return null }; return null }
     private fun <T> parse(s: String?, f: (String) -> T): T? = s?.let { runCatching { f(it) }.getOrNull() }
 
     /** Стрічка угод однієї монети: час, ціна, обсяг у контрактах, чи купівля. */
@@ -54,15 +73,17 @@ object Net {
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = onEnd(webSocket)
     })
     /** Повний стакан MEXC: 500 рівнів на бік. size — монет в одному контракті. */
-    fun depth(coin: String, size: Double, levels: Int = 500): Book? = parse(get("$MX/depth/${coin}_USDT?limit=$levels")) { s -> val d = JSONObject(s).getJSONObject("data"); val f = { k: String -> d.getJSONArray(k).let { a -> List(a.length()) { i -> val r = a.getJSONArray(i); val p = r.getDouble(0); Level(p, p * r.getDouble(1) * size, r.optInt(2, 1)) } } }; Book(f("bids"), f("asks")).takeIf { it.bids.isNotEmpty() && it.asks.isNotEmpty() } }
+    fun depth(coin: String, size: Double, levels: Int = 500): Book? = parse(get("$MX/depth/${coin}_USDT?limit=${if (careful()) minOf(levels, 100) else levels}")) { s -> val d = JSONObject(s).getJSONObject("data"); val f = { k: String -> d.getJSONArray(k).let { a -> List(a.length()) { i -> val r = a.getJSONArray(i); val p = r.getDouble(0); Level(p, p * r.getDouble(1) * size, r.optInt(2, 1)) } } }; Book(f("bids"), f("asks")).takeIf { it.bids.isNotEmpty() && it.asks.isNotEmpty() } }
     /** Комісія й найменший контракт, по одній монеті: повний список важить 4 МБ. null — відповіді немає. */
     fun contract(c: String): Contract? = parse(get("$MX/detail?symbol=${c}_USDT")) { s -> val o = JSONObject(s).get("data").let { if (it is JSONArray) it.getJSONObject(0) else it as JSONObject }; Contract(o.getDouble("takerFeeRate"), o.getDouble("contractSize") * o.optDouble("minVol", 1.0), o.getDouble("contractSize")) }
-    /** Останні ціни всіх потрібних монет одним запитом. */
-    fun prices(coins: List<String>): Map<String, Double>? = parse(get("$MX/ticker")) { s -> val a = JSONObject(s).getJSONArray("data"); val out = HashMap<String, Double>(); for (k in 0 until a.length()) { val o = a.getJSONObject(k); val c = o.getString("symbol").removeSuffix("_USDT"); if (c in coins && o.getString("symbol").endsWith("_USDT")) out[c] = o.getDouble("lastPrice") }; out }
+    /** Останні ціни, по одній монеті: спільна відповідь важить 130 КБ і не всюди проходить. null — жодна не прийшла. */
+    fun prices(coins: List<String>): Map<String, Double>? { val pool = java.util.concurrent.Executors.newFixedThreadPool(5); return try { coins.map { c -> pool.submit(java.util.concurrent.Callable { parse(get("$MX/ticker?symbol=${c}_USDT")) { s -> c to JSONObject(s).getJSONObject("data").getDouble("lastPrice") } }) }.mapNotNull { runCatching { it.get() }.getOrNull() }.toMap().ifEmpty { null } } finally { pool.shutdownNow() } }
     private val IV = mapOf(Tf.M1 to "Min1", Tf.M5 to "Min5", Tf.M15 to "Min15", Tf.H1 to "Min60", Tf.H4 to "Hour4", Tf.D1 to "Day1")
     fun candles(coin: String, tf: Tf, count: Int): List<Candle>? = range(coin, tf, System.currentTimeMillis() / 1000 - count.toLong() * tf.sec, null)
-    /** Свічки за проміжок [from, to] — щоб дорахувати угоду, навіть якщо телефон був вимкнений. Не більше 2000 за раз. */
-    fun range(coin: String, tf: Tf, from: Long, to: Long?): List<Candle>? = parse(get("$MX/kline/${coin}_USDT?interval=${IV[tf]}&start=$from${if (to != null) "&end=$to" else ""}")) { s ->
+    /** Свічки за проміжок [from, to] — щоб дорахувати угоду, навіть якщо телефон був вимкнений. Довгий проміжок качаємо порціями. */
+    fun range(coin: String, tf: Tf, from: Long, to: Long?): List<Candle>? { val end = to ?: (System.currentTimeMillis() / 1000); val out = java.util.TreeMap<Long, Candle>(); var a = from
+        while (a <= end) { val b = minOf(end, a + portion() * tf.sec.toLong()); (part(coin, tf, a, b) ?: if (b - a > 120L * tf.sec && careful()) continue else return null).forEach { out[it.t] = it }; a = b + 1 }; return out.values.toList() }
+    private fun part(coin: String, tf: Tf, from: Long, to: Long): List<Candle>? = parse(get("$MX/kline/${coin}_USDT?interval=${IV[tf]}&start=$from&end=$to")) { s ->
         val d = JSONObject(s).getJSONObject("data")
         fun c(k: String) = d.getJSONArray(k)
         val t = c("time")

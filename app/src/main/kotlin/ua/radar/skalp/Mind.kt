@@ -50,12 +50,12 @@ class Mind(private val ctx: Context) {
     val breaks = MutableStateFlow<List<Breakout>>(emptyList())
     /** Скільки коштує увійти й вийти за живим стаканом на розмір нової угоди, частка ціни. */
     val costs = MutableStateFlow<Map<String, Double>>(emptyMap())
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); private var users = 0; private val file = File(ctx.filesDir, "ispyt4.json"); private var asked = 0L; private var misses = 0; private val sp = ctx.getSharedPreferences("umovy", Context.MODE_PRIVATE)
-    private val data = lazy { Dzherela(Net::get, Zapas(File(ctx.filesDir, "svichky.bin")), step = { k, n -> if (verdicts.value.isEmpty()) state.value = "Завантажую свічки: $k з $n" }) }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default); private var users = 0; private val file = File(ctx.filesDir, "ispyt4.json"); private var asked = 0L; private var misses = 0; private var turn = 0; private val sp = ctx.getSharedPreferences("umovy", Context.MODE_PRIVATE)
+    private val data = lazy { Dzherela(Net::get, Zapas(File(ctx.filesDir, "svichky2.bin")) { ctx.assets.open("svichky.bin") }, why = Net::why, portion = Net::portion, step = { k, n -> if (verdicts.value.isEmpty()) state.value = if (k >= n) "Збираю решту даних і рахую прогноз…" else if (Net.careful()) "Завантажую малими порціями: $k з $n" else "Завантажую свічки: $k з $n" }) }
     /** Рахунок: угоди, ризик і сейф. */
     val book = Rakhunok(File(ctx.filesDir, "rakhunok.json"))
     @Volatile private var shi: Shi? = null; @Volatile var suddia: Suddia? = null; private set
-    init { exams.value = load(); book.terms = MIND_COINS.mapNotNull { c -> sp.getString(c, null)?.split(" ")?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 3 }?.let { c to Contract(it[0], it[1], it[2]) } }.toMap(); fees.value = book.terms.mapValues { it.value.fee }; listOf("ispyt3.json", "zhurnal.json").forEach { File(ctx.filesDir, it).delete() } }
+    init { exams.value = load(); book.terms = MIND_COINS.mapNotNull { c -> sp.getString(c, null)?.split(" ")?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 3 }?.let { c to Contract(it[0], it[1], it[2]) } }.toMap(); fees.value = book.terms.mapValues { it.value.fee }; listOf("ispyt3.json", "zhurnal.json", "svichky.bin").forEach { File(ctx.filesDir, it).delete() } }
     fun acquire() = synchronized(this) { if (users++ == 0) scope.launch(Dispatchers.IO) { run() } }
     fun release() = synchronized(this) { if (users > 0 && --users == 0) scope.coroutineContext[Job]?.cancelChildren() }
     private suspend fun run() = coroutineScope {
@@ -67,8 +67,10 @@ class Mind(private val ctx: Context) {
             if (asked != hour && t - hour >= 5) { if (verdicts.value.isEmpty()) state.value = "З'єднуюся з MEXC…"; val ok = runCatching { ask(hour) }.getOrElse { trouble.value = "помилка в додатку: ${it.javaClass.simpleName}"; false }
                 if (ok) { misses = 0; trouble.value = "" } else { misses++; if (!trouble.value.startsWith("помилка")) trouble.value = why() }
                 state.value = if (ok) "" else if (verdicts.value.isEmpty()) "Немає даних MEXC: ${trouble.value}. Пробую ще…" else "Дані на ${timeAt(verdicts.value.values.maxOf { it.at })}. Нових немає: ${trouble.value}" }
-            runCatching { Net.prices(MIND_COINS)?.let { book.onPrices(it, now(), ::missed) } }; runCatching { settle(now()) }; delay(if (asked != hour) (if (misses < 5) 3000 else 10_000) else if (book.state.value.deals.isEmpty()) 20_000 else 10_000) } }
-    private fun why(): String { val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java); return if (cm?.activeNetwork == null) "телефон без інтернету" else Net.trouble.ifEmpty { "біржа ще не віддала останню годину" } }
+            // Обережний режим: щоразу ціни угод і ще п'ять монет по черзі.
+            val l = if (!Net.careful()) MIND_COINS else (book.state.value.deals.map { it.p.coin } + List(5) { MIND_COINS[(turn + it) % MIND_COINS.size] }).distinct(); turn += 5
+            runCatching { Net.prices(l)?.let { book.onPrices(it, now(), ::missed) } }; runCatching { settle(now()) }; delay(if (asked != hour) (if (misses < 5) 3000 else 10_000) else if (book.state.value.deals.isEmpty()) 20_000 else 10_000) } }
+    private fun why(): String { val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java); return if (cm?.activeNetwork == null) "телефон без інтернету" else (if (data.isInitialized()) data.value.trouble else "").ifEmpty { Net.trouble }.ifEmpty { "біржа не відповіла" } }
     /** Комісії та розміри контрактів. MEXC час від часу називає різну комісію, тож питаємо п'ять разів і беремо найгіршу. Не затримує сигналів: до відповіді діють збережені. */
     private fun terms() { if (now() - feesAt < 6 * 3600) return; var n = 0; repeat(5) { k -> if (k > 0) Thread.sleep(700); val x = MIND_COINS.chunked(5).flatMap { l -> l.map { c -> java.util.concurrent.CompletableFuture.supplyAsync { Net.contract(c)?.let { c to it } } }.mapNotNull { it.join() } }.toMap(); n = maxOf(n, x.size)
         val y = book.terms + x.mapValues { (c, v) -> v.copy(fee = maxOf(v.fee, if (k == 0 && feesAt == 0L) 0.0 else book.terms[c]?.fee ?: 0.0)) }; book.terms = y; fees.value = y.mapValues { it.value.fee } }

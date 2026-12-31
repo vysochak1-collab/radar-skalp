@@ -4,6 +4,7 @@
 set -e
 cd "$(dirname "$0")"
 [ -f kliuch.jks ] || { echo "Немає kliuch.jks: без нього оновлення не стане поверх"; exit 1; }
+python3 navchannia/zapas.py app/src/main/assets/svichky.bin
 ${GRADLE:-./gradlew} :core:test :app:testDebugUnitTest :app:assembleRelease
 v=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
 mkdir -p apk; rm -f apk/*.apk; cp app/build/outputs/apk/release/app-release.apk "apk/Radar-Skalp-$v.apk"
