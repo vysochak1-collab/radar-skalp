@@ -35,7 +35,7 @@ class Zapas(private val file: File?, seed: (() -> InputStream)? = null) { privat
 }
 
 /** Збирає для ШІ живі дані з усіх джерел на спільну сітку годин. Обов'язкові лише свічки MEXC: решта може мовчати, ШІ навчений працювати й без неї. */
-class Dzherela(private val get: (String) -> String?, private val zapas: Zapas = Zapas(null), private val patience: Long = 10_000, private val step: (Int, Int) -> Unit = { _, _ -> }, private val why: () -> String = { "" }, private val portion: () -> Int = { 500 }, private val pause: (Long) -> Unit = Thread::sleep) {
+class Dzherela(private val get: (String) -> String?, private val zapas: Zapas = Zapas(null), private val patience: Long = 40_000, private val step: (Int, Int) -> Unit = { _, _ -> }, private val why: () -> String = { "" }, private val portion: () -> Int = { 500 }, private val pause: (Long) -> Unit = Thread::sleep) {
     companion object { const val HOURS = 2000; const val DAYS = 400; private const val SPOT = 999; private const val MX = "https://contract.mexc.com/api/v1/contract"; private const val BN = "https://fapi.binance.com"
         val NAMES = listOf("Свічки MEXC", "Індексна ціна MEXC", "Спот Binance", "Фандинг", "Очікувана волатильність (Deribit)", "Індекс страху й жадібності", "Відкритий інтерес Binance", "Лонги й шорти Binance") }
     /** Скільки монет із запитаних дало кожне джерело, частка 0–1. */
@@ -52,7 +52,7 @@ class Dzherela(private val get: (String) -> String?, private val zapas: Zapas = 
     /** end — початок поточної години (секунди): усе, що пізніше, ще не закрите. gaps — без скількох монет (крім BTC) можна обійтися. */
     @Synchronized fun load(end: Long, shown: List<String>, gaps: Int = 0): Result? {
         val h0 = ((end - Shi.T0) / 3600).toInt() - HOURS; val f = Feed(h0, HOURS); val from = end - HOURS * 3600L; val t0 = System.nanoTime(); val hit = IntArray(NAMES.size); val at = { sec: Long -> Math.floorDiv(sec - from, 3600L).toInt() }; val fits = { x: Int -> x in 0 until HOURS }
-        val pool = Executors.newFixedThreadPool(8); val side = Executors.newFixedThreadPool(8)
+        val pool = Executors.newFixedThreadPool(8); val side = Executors.newFixedThreadPool(16)
         try {
             zapas.move(h0); val today = (end - 3600) / 86400; val must = ArrayList<Future<*>>(); val left = AtomicInteger(); val n = Shi.COINS.size
             // Спершу обов'язкове: погодинні свічки, далі денні (лише завершені дні перед днем останньої закритої години — для режиму ринку й рівнів).
@@ -70,7 +70,7 @@ class Dzherela(private val get: (String) -> String?, private val zapas: Zapas = 
             late.add("https://api.alternative.me/fng/?limit=12", read = { s -> val a = JSONObject(s).getJSONArray("data"); check(a.length() > 0); List(a.length()) { k -> val r = a.getJSONObject(k); at(r.getString("timestamp").toLong()) to r.getString("value").toDouble() } }) { l -> l.forEach { (x, v) -> for (z in maxOf(0, x) until minOf(HOURS, x + 24)) f.fear[z] = v }; hit[5]++ }
             // Binance Futures: у деяких країнах недоступна. Якщо перша відповідь не прийшла — не наполягаємо до наступної години.
             val sym = { c: String -> if (c == "PEPE") "1000PEPEUSDT" else "${c}USDT" }; val got = HashMap<String, Int>()
-            val row = { l: Late, c: String, path: String, key: String, m: Int, done: () -> Unit -> l.add("$BN/futures/data/$path?symbol=${sym(c)}&period=1h&limit=500", 1, { s -> val a = JSONArray(s); check(a.length() > 0); List(a.length()) { k -> val r = a.getJSONObject(k); at(r.getLong("timestamp") / 1000) - 1 to num(r, key) } }) { q -> q.forEach { (x, v) -> if (fits(x) && v > 0) idx(c).met[m][x] = ln(v) }; done() } }
+            val row = { l: Late, c: String, path: String, key: String, m: Int, done: () -> Unit -> l.add("$BN/futures/data/$path?symbol=${sym(c)}&period=1h&limit=500", 2, { s -> val a = JSONArray(s); check(a.length() > 0); List(a.length()) { k -> val r = a.getJSONObject(k); at(r.getLong("timestamp") / 1000) - 1 to num(r, key) } }) { q -> q.forEach { (x, v) -> if (fits(x) && v > 0) idx(c).met[m][x] = ln(v) }; done() } }
             val probe = Late(side); row(probe, "BTC", "openInterestHist", "sumOpenInterest", 0) { hit[6]++ }
             for (c in shown) { val w = idx(c)
                 // Спот: на телефоні вже є все, крім останніх годин. Модель навчена на останніх 999 годинах, тож старіше не показуємо.
@@ -85,7 +85,7 @@ class Dzherela(private val get: (String) -> String?, private val zapas: Zapas = 
             val until = maxOf(t0 + patience * 1_000_000, System.nanoTime() + patience * 500_000); probe.take(until)
             if (hit[6] > 0) for (c in shown) { val w = idx(c); if (c != "BTC") row(late, c, "openInterestHist", "sumOpenInterest", 0) { hit[6]++ }
                 for ((m, path) in listOf("topLongShortAccountRatio", "topLongShortPositionRatio", "globalLongShortAccountRatio").withIndex()) row(late, c, path, "longShortRatio", m + 1) { if ((got.merge(c, 1, Int::plus) ?: 0) == 3) hit[7]++ }
-                late.add("$BN/futures/data/takerlongshortRatio?symbol=${sym(c)}&period=5m&limit=100", 1, { s -> val a = JSONArray(s); val m = HashMap<Int, ArrayList<Double>>(); for (k in 0 until a.length()) { val r = a.getJSONObject(k); val v = num(r, "buySellRatio"); if (v > 0) m.getOrPut(at(r.getLong("timestamp") / 1000)) { ArrayList() } += ln(v.coerceIn(.05, 20.0)) }; m }) { m -> for ((x, l) in m) if (fits(x) && l.size >= 4) w.met[4][x] = l.average() }
+                late.add("$BN/futures/data/takerlongshortRatio?symbol=${sym(c)}&period=5m&limit=100", 2, { s -> val a = JSONArray(s); val m = HashMap<Int, ArrayList<Double>>(); for (k in 0 until a.length()) { val r = a.getJSONObject(k); val v = num(r, "buySellRatio"); if (v > 0) m.getOrPut(at(r.getLong("timestamp") / 1000)) { ArrayList() } += ln(v.coerceIn(.05, 20.0)) }; m }) { m -> for ((x, l) in m) if (fits(x) && l.size >= 4) w.met[4][x] = l.average() }
                 late.add("$BN/fapi/v1/fundingRate?symbol=${sym(c)}&limit=20", 1, { s -> val a = JSONArray(s); check(a.length() > 2); List(a.length()) { k -> val r = a.getJSONObject(k); at(r.getLong("fundingTime") / 1000) to num(r, "fundingRate") * 1e4 } }) { l -> w.fund.fill(Double.NaN); l.forEach { (x, v) -> if (fits(x)) w.fund[x] = v } } }
             late.take(until); if (new) zapas.save()
             for (w in f.coins) for (m in w.met.take(4)) hold(m)

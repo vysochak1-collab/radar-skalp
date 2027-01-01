@@ -11,8 +11,8 @@ android {
         applicationId = "ua.radar.skalp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "2.3"
+        versionCode = 16
+        versionName = "2.4"
 
     }
     // Постійний ключ: завдяки йому оновлення ставляться поверх. У репозиторії його немає: лежить поруч у kliuch.jks (пароль у kliuch.properties) або приходить із секретів GitHub Actions.

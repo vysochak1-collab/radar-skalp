@@ -27,10 +27,21 @@ import kotlin.math.abs
 
 private const val HOW = "Перевірка на 2023–2026, ШІ щороку вчився лише на минулому. Руками: сон 1–9, запізнення 15 хвилин, комісії, спред і фандинг враховано, весь прибуток у роботі. "
 private const val LESS = " Правила обрано на цих самих роках, а монети взято з нинішнього топа, тож наживо чекайте помітно менше. Минуле не гарантує майбутнього."
-/** Що показала історія за вибраної межі. */
-internal fun evidence(most: Int) = HOW + (if (most in 1..2) "Не більше двох угод водночас, ризик 3%: 2025 +103%, 2026 +82%, найгірша просадка 20%. Близько 14 угод на місяць, 52% у плюс." else if (most == 0) "Без межі, ризик 1%: 2025 +66%, 2026 +187%, найгірша просадка 15%. Близько 60 угод на місяць, 54% у плюс." else "Три–чотири угоди водночас, ризик 3%: типова найгірша просадка 28–32%.") + LESS
+/** Історія за певної межі угод: угод на місяць, частка в плюс, далі для кожного ризику з RISKS — прибуток 2025, 2026 і найгірша просадка за 2023–2026, %. */
+internal class Past(val deals: Int, val plus: Int, val rows: List<Triple<Int, Int, Int>>)
+internal val RISKS = listOf(.005, .01, .015, .02, .03, .04, .05)
+/** Номер у списку — межа угод водночас, 0 — без межі. Рахує navchannia/suddia/z7.py. */
+internal val PAST = listOf(
+    Past(62, 54, listOf(Triple(30, 72, 8), Triple(67, 189, 15), Triple(110, 376, 22), Triple(162, 656, 29), Triple(283, 1618, 41), Triple(427, 2506, 52), Triple(585, 4739, 61))),
+    Past(7, 53, listOf(Triple(4, 6, 4), Triple(9, 13, 7), Triple(13, 19, 11), Triple(18, 26, 14), Triple(27, 41, 20), Triple(36, 57, 26), Triple(45, 74, 32))),
+    Past(14, 52, listOf(Triple(14, 11, 4), Triple(28, 24, 7), Triple(45, 37, 11), Triple(63, 51, 14), Triple(103, 82, 20), Triple(150, 116, 26), Triple(205, 157, 32))),
+    Past(20, 51, listOf(Triple(17, 22, 5), Triple(35, 48, 10), Triple(55, 79, 15), Triple(78, 114, 19), Triple(129, 198, 28), Triple(188, 301, 35), Triple(265, 429, 41))),
+    Past(26, 50, listOf(Triple(21, 32, 5), Triple(45, 73, 11), Triple(73, 123, 16), Triple(105, 186, 20), Triple(180, 357, 29), Triple(271, 595, 37), Triple(380, 962, 45))))
+private fun pc(r: Double) = num(r * 100, if (abs(r * 1000 % 10) < 1e-6) 0 else 1) + "%"
+/** Що показала історія саме за ваших налаштувань. */
+internal fun evidence(most: Int, risk: Double): String { val p = PAST[most.coerceIn(0, 4)]; val i = RISKS.indices.minByOrNull { abs(RISKS[it] - risk) }!!; val (a, b, d) = p.rows[i]; val lim = when (most) { 0 -> "Без межі угод"; 1 -> "Одна угода"; else -> "Не більше $most угод водночас" }; return HOW + "$lim, ризик ${pc(RISKS[i])}: 2025 +$a%, 2026 +$b%, найгірша просадка $d%. Близько ${p.deals} угод на місяць, ${p.plus}% у плюс." + LESS }
 /** Найгірша просадка на історії для кожного ризику. */
-internal fun falls(most: Int) = if (most in 1..2) "1,5% → 11%, 2% → 14%, 3% → 20%, 4% → 26%, 5% → 32%" else if (most == 0) "0,5% → 8%, 1% → 15%, 1,5% → 22%, 2% → 29%, 3% → 41%" else "3% → 28–32%"
+internal fun falls(most: Int) = RISKS.indices.joinToString(", ") { "${pc(RISKS[it])} → ${PAST[most.coerceIn(0, 4)].rows[it].third}%" }
 private fun usd(x: Double) = num(x, 2) + " USDT"
 private fun tint(x: Double) = if (abs(x) < .005) Pal.muted else if (x > 0) Pal.up else Pal.down
 
@@ -48,7 +59,7 @@ internal fun BookScreen(mind: Mind) { val book = mind.book; val a by book.state.
     if (a.deals.any { it.p.way == Way.AI }) { val lo = a.sum(px, Side.LONG); val sh = a.sum(px, Side.SHORT); Card { T("Баланс LONG і SHORT, прогнози ШІ", 13.sp, Pal.muted); Spacer(Modifier.height(6.dp)); Row { Fact("LONG", num(lo, 2), Modifier.weight(1f), Pal.up); Fact("SHORT", num(sh, 2), Modifier.weight(1f), Pal.down); Fact("Перекіс / межа", "${num(abs(lo - sh))} / ${num(cap)}", Modifier.weight(1.2f)) }; Spacer(Modifier.height(8.dp)); Bar((abs(lo - sh) / cap.coerceAtLeast(1e-9)).toFloat(), Pal.accent); T("Монети ходять разом, тому перекіс в один бік обмежено.", 12.sp, Pal.muted, m = Modifier.padding(top = 6.dp)) } }
     Breaks(mind, a, px, now)
     small(book, v.values, work, a.plan.risk).takeIf { it.isNotEmpty() }?.let { Card { T("Депозит замалий для: ${it.joinToString(", ")}", 14.sp, Pal.accent); T("Найменший контракт MEXC більший за потрібну позицію, тож ці монети пропускаю.", 12.sp, Pal.muted) } }
-    History(a); Card { T("Чого чекати", 13.sp, Pal.muted); Spacer(Modifier.height(6.dp)); T(evidence(a.plan.most), 13.sp) } }
+    History(a); Card { T("Чого чекати", 13.sp, Pal.muted); Spacer(Modifier.height(6.dp)); T(evidence(a.plan.most, a.plan.risk), 13.sp) } }
 /** Свіжі пробої: які взято, а які ні й чому. */
 @Composable private fun Breaks(mind: Mind, a: Account, px: Map<String, Double>, now: Long) { val l by mind.breaks.collectAsState(); if (!a.plan.breaks) return
     Card { T("Пробої та проштовхування за добу", 13.sp, Pal.muted); if (l.isEmpty()) T("Немає. Перевіряю кожні 4 години.", 14.sp, m = Modifier.padding(top = 6.dp)); l.sortedByDescending { it.good }.distinctBy { it.coin to it.at }.sortedByDescending { it.at }.take(8).forEach { b -> val price = px[b.coin] ?: b.price; val note = when { "${b.coin}:${b.at}" in a.seen -> "взято"; "-${b.coin}:${b.at}" in a.seen -> "кволий"; b.base == 0 && b.touches < 2 -> "один дотик"; b.volume < 2 -> "малий обсяг"; b.side.sign * (price - b.level) <= 0 -> "повернулась"; now - b.at > (Ryzyk.BREAK_LATE + 1) * 3600 -> "запізно"; else -> "немає місця" }
@@ -78,7 +89,7 @@ private fun small(book: Rakhunok, v: Collection<Verdict>, work: Double, risk: Do
 @Composable private fun Pick(l: List<Pair<String, Boolean>>, click: (Int) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), Arrangement.spacedBy(6.dp)) { l.forEachIndexed { i, (s, on) -> OptChip(s, on) { click(i) } } }
 @Composable internal fun PlanScreen(mind: Mind) { val book = mind.book; val a by book.state.collectAsState(); val pr by book.prices.collectAsState(); val work = a.work(pr); val p = a.plan; var sum by remember { mutableStateOf("") }; var ask by remember { mutableStateOf(0) }; var turn by remember { mutableStateOf(false) }; val x = sum.replace(',', '.').toDoubleOrNull()?.takeIf { it in 1.0..1e7 }
     Card { T("Правила рахунку", 13.sp, Pal.muted); Spacer(Modifier.height(8.dp)); T("Режим", 15.sp); Pick(listOf("На папері" to !p.real, "Справжні гроші" to p.real)) { if ((it == 1) != p.real) { if (turn) { book.restart(p.copy(real = it == 1)); turn = false } else turn = true } else turn = false }; T(if (turn) "Натисніть ще раз. Почнеться чистий рахунок на ${usd(p.deposit)}, угоди й сейф цього режиму зітруться." else if (p.real) "Натискайте «Я увійшов» і «Я закрив», щоб рахунок збігався з біржею." else "Додаток сам веде угоди. Почніть звідси.", 12.sp, if (turn) Pal.accent else Pal.muted, m = Modifier.padding(top = 6.dp))
-        Spacer(Modifier.height(14.dp)); T("Ризик на угоду", 15.sp); val rs = listOf(.005, .01, .015, .02, .03, .04, .05); Pick(rs.map { num(it * 100, if (it * 100 % 1 == 0.0) 0 else 1) + "%" to (abs(p.risk - it) < 1e-6) }) { book.plan(p.copy(risk = rs[it])) }
+        Spacer(Modifier.height(14.dp)); T("Ризик на угоду", 15.sp); val rs = RISKS; Pick(rs.map { num(it * 100, if (it * 100 % 1 == 0.0) 0 else 1) + "%" to (abs(p.risk - it) < 1e-6) }) { book.plan(p.copy(risk = rs[it])) }
         T("Це ризик прогнозу ШІ; пробій і вхід судді беруть половину. Найгірша просадка на історії: ${falls(p.most)}.", 12.sp, Pal.muted, m = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(14.dp)); T("Угод водночас, не більше", 15.sp); val mx = listOf(1, 2, 3, 4, 0); Pick(mx.map { (if (it == 0) "Без межі" else "$it") to (p.most == it) }) { book.plan(p.copy(most = mx[it])) }; T("Менше угод — менша просадка, але й менший прибуток. Уже відкриті угоди межа не закриває.", 12.sp, Pal.muted, m = Modifier.padding(top = 6.dp))
         Spacer(Modifier.height(14.dp)); T("Пробої та проштовхування", 15.sp); Pick(listOf("Брати" to p.breaks, "Не брати" to !p.breaks)) { book.plan(p.copy(breaks = it == 0)) }; T("Пробій: рівень із 2+ дотиками, 4-годинна свічка закрилася за ним, обсяг подвійний. Проштовхування: вихід із боковика на 8–30 днів із подвійним обсягом, ціна тримається за межею.", 12.sp, Pal.muted, m = Modifier.padding(top = 6.dp))
