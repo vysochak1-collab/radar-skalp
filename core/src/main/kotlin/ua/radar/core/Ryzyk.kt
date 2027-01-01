@@ -27,9 +27,9 @@ object Ryzyk {
     /** Спред і прослизання за вхід або вихід, частка обсягу. */
     const val SLIP = 2.5e-4
     fun stop(price: Double, side: Side, sigma: Double) = price * (1 - side.sign * STOP * sigma)
-    /** Обсяг позиції в USDT. capital — робочий капітал, risk — частка на угоду, net — LONG мінус SHORT у USDT. 0 — місця немає. */
-    fun size(capital: Double, risk: Double, net: Double, side: Side, sigma: Double): Double { if (capital <= 0 || !(sigma > 0)) return 0.0
-        val n = min(risk * capital / (STOP * sigma), max(0.0, NET * risk * capital - side.sign * net)); return if (n < .02 * capital * min(1.0, risk * 10)) 0.0 else n }
+    /** Обсяг позиції в USDT. capital — робочий капітал, risk — частка на угоду, net — LONG мінус SHORT у USDT. part — поправка на стан ринку. 0 — місця немає. */
+    fun size(capital: Double, risk: Double, net: Double, side: Side, sigma: Double, part: Double = 1.0): Double { if (capital <= 0 || !(sigma > 0)) return 0.0
+        val n = min(part * risk * capital / (STOP * sigma), max(0.0, NET * risk * capital - side.sign * net)); return if (n < .02 * capital * min(1.0, risk * 10)) 0.0 else n }
     fun open(coin: String, side: Side, notional: Double, price: Double, sigma: Double, at: Long, capital: Double, fee: Double) = Position(coin, side, notional / price, price, stop(price, side, sigma), at, notional * STOP * sigma, notional * (SLIP + fee), capital)
     // ---------- пробій рівня і проштовхування: стоп за рівнем, тейк є, виходу за ШІ немає
     const val BREAK_SLOTS = 5; /** Скільки пробоїв можуть дивитися в один бік. */ const val BREAK_SAME = 4; /** Частка від ризику угоди ШІ. */ const val BREAK_PART = .5; const val TAKE = 5.0; const val BREAK_HOLD = 400; /** Скільки годин після закриття свічки ще можна увійти. */ const val BREAK_LATE = 7
@@ -42,8 +42,8 @@ object Ryzyk {
     fun alive(e: Entry, price: Double) = e.side.sign * (price - e.stop) / price > .003
     fun size(e: Entry, capital: Double, risk: Double, price: Double) = if (capital <= 0) 0.0 else min(risk * JUDGE_PART * capital / (abs(price - e.stop) / price), JUDGE_CAP * capital)
     fun open(e: Entry, notional: Double, price: Double, at: Long, capital: Double, fee: Double) = Position(e.coin, e.side, notional / price, price, e.stop, at, notional * abs(price - e.stop) / price, notional * (SLIP + fee), capital, Way.JUDGE, price + e.side.sign * JUDGE_TAKE * abs(price - e.stop))
-    /** Коли не входити зовсім: у невизначеному ринку всі три джерела на історії були збиткові, у глибокому ведмежому — SHORT. */
-    fun shut(r: Zony.Regime, s: Side) = r == Zony.Regime.MIXED || r == Zony.Regime.DEEP && s == Side.SHORT
+    /** Частка звичного обсягу за станом ринку. У невизначеному всі три джерела на історії були збиткові — не входимо. SHORT у глибокому ведмежому окупився лише в довгому падінні 2022 року, в інші роки трохи втрачав, тому беремо половину. */
+    fun part(r: Zony.Regime, s: Side) = if (r == Zony.Regime.MIXED) 0.0 else if (r == Zony.Regime.DEEP && s == Side.SHORT) .5 else 1.0
     /** Скільки годин щонайбільше тримати угоду зі стопом і тейком. */
     fun hold(w: Way) = if (w == Way.AI) HOLD else BREAK_HOLD
     /** Ціна виходу, якщо свічка дістала тейк. Стоп перевіряємо раніше. */

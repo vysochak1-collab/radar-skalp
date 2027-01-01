@@ -24,7 +24,7 @@ import kotlin.math.floor
 /** Умови контракту: найгірша комісія тейкера, найменша позиція в монетах і розмір контракту. */
 data class Contract(val fee: Double, val unit: Double, val size: Double = unit)
 /** Думка судді для рахунку: leans — оцінки за монетами, ema — відстань від EMA50, consent і strength — пороги, regime — стан ринку. */
-data class View(val leans: Map<String, Lean>, val ema: Map<String, Double>, val consent: Double, val strength: Double, val regime: Zony.Regime? = null) { fun shut(s: Side) = regime?.let { Ryzyk.shut(it, s) } == true }
+data class View(val leans: Map<String, Lean>, val ema: Map<String, Double>, val consent: Double, val strength: Double, val regime: Zony.Regime? = null) { /** Частка звичного обсягу за станом ринку, 0 — не входити. */ fun part(s: Side) = regime?.let { Ryzyk.part(it, s) } ?: 1.0 }
 /** Налаштування рахунку. sleep — від і до якої години не турбувати, null — цілодобово. breaks — чи брати пробої, judge — чи брати входи судді, most — скільки угод можна тримати водночас (0 — без межі). */
 data class Plan(val deposit: Double = 100.0, val risk: Double = .03, val real: Boolean = false, val sleep: Pair<Int, Int>? = 1 to 9, val vault: Vault = Vault(), val breaks: Boolean = true, val judge: Boolean = true, val most: Int = 2)
 /** Стан угоди: NEW — чекаємо «Я увійшов», OPEN — відкрита, CLOSE — треба закрити. На папері все відбувається одразу. */
@@ -64,20 +64,20 @@ class Rakhunok(private val file: File, private val zone: ZoneId = ZoneId.systemD
         // Спільна межа на всі три джерела. Черга: прогноз ШІ, суддя, пробої — на історії найрівніша.
         val full = { a.plan.most > 0 && a.deals.size >= a.plan.most }
         // Суддя не відкриває угод ШІ сам, але заперечує проти найгірших із них.
-        val shut = { s: Side -> view?.shut(s) == true }; val agree = { c: String -> !shut(if (scores.getValue(c) > 0) Side.LONG else Side.SHORT) && (view == null || !a.plan.judge || (view.leans[c]?.of(if (scores.getValue(c) > 0) Side.LONG else Side.SHORT) ?: 9.0) >= view.consent) }
+        val part = { s: Side -> view?.part(s) ?: 1.0 }; val shut = { s: Side -> part(s) == 0.0 }; val agree = { c: String -> !shut(if (scores.getValue(c) > 0) Side.LONG else Side.SHORT) && (view == null || !a.plan.judge || (view.leans[c]?.of(if (scores.getValue(c) > 0) Side.LONG else Side.SHORT) ?: 9.0) >= view.consent) }
         if (!rest && now - at < FRESH) for (c in scores.keys.filter { c -> abs(scores.getValue(c)) >= limit && agree(c) && a.deals.none { it.p.coin == c } && px[c] != null && sigma[c] != null }.sortedByDescending { abs(scores.getValue(it)) }) { if (full() || a.deals.count { it.p.way == Way.AI } >= Ryzyk.SLOTS) break
-            val side = if (scores.getValue(c) > 0) Side.LONG else Side.SHORT; val p = px.getValue(c); val v = a.work(px); val s = sigma.getValue(c); val want = Ryzyk.size(v, a.plan.risk, a.net(px), side, s); if (want == 0.0) break
+            val side = if (scores.getValue(c) > 0) Side.LONG else Side.SHORT; val p = px.getValue(c); val v = a.work(px); val s = sigma.getValue(c); val want = Ryzyk.size(v, a.plan.risk, a.net(px), side, s, part(side)); if (want == 0.0) break
             val n = whole(c, want, p); if (n == 0.0) continue
             val x = Ryzyk.open(c, side, n, p, s, now, v, fee(c)); val d = Deal(x, if (a.plan.real) Step.NEW else Step.OPEN); a = a.copy(cash = if (a.plan.real) a.cash else a.cash - x.paid, deals = a.deals + d); events.tryEmit(AccountEvent.Enter(d, Ryzyk.leverage(x))) }
         if (!rest && a.plan.judge && now - at < FRESH) for (e in entries) { val l = a.deals.filter { it.p.way == Way.JUDGE }; if (full() || l.size >= Ryzyk.JUDGE_SLOTS) break; val p = px[e.coin] ?: continue
             if (shut(e.side) || a.deals.any { it.p.coin == e.coin } || l.count { it.p.side == e.side } >= Ryzyk.JUDGE_SAME || !Ryzyk.alive(e, p)) continue
-            val v = a.work(px); val n = whole(e.coin, Ryzyk.size(e, v, a.plan.risk, p), p); if (n == 0.0) continue; val x = Ryzyk.open(e, n, p, now, v, fee(e.coin)); val d = Deal(x, if (a.plan.real) Step.NEW else Step.OPEN, note = reason(e)); a = a.copy(cash = if (a.plan.real) a.cash else a.cash - x.paid, deals = a.deals + d); events.tryEmit(AccountEvent.Enter(d, Ryzyk.leverage(x))) }
+            val v = a.work(px); val n = whole(e.coin, Ryzyk.size(e, v, a.plan.risk, p) * part(e.side), p); if (n == 0.0) continue; val x = Ryzyk.open(e, n, p, now, v, fee(e.coin)); val d = Deal(x, if (a.plan.real) Step.NEW else Step.OPEN, note = reason(e)); a = a.copy(cash = if (a.plan.real) a.cash else a.cash - x.paid, deals = a.deals + d); events.tryEmit(AccountEvent.Enter(d, Ryzyk.leverage(x))) }
         if (!rest && a.plan.breaks) for (b in breaks.filter { it.good && at - it.at in 0..Ryzyk.BREAK_LATE * 3600L }.sortedWith(compareBy<Breakout> { it.at }.thenByDescending { it.volume })) { val l = a.deals.filter { it.p.way == Way.BREAK }; val key = "${b.coin}:${b.at}"; val p = px[b.coin] ?: continue; if (full() || l.size >= Ryzyk.BREAK_SLOTS) break
             if (key in a.seen || "-$key" in a.seen) continue
             // Кволий пробій, що ледь відійшов від EMA50, на історії збитковий: відкидаємо, щойно побачили.
             if (view != null && b.side.sign * (view.ema[b.coin] ?: 9.0) < view.strength) { a = a.copy(seen = (a.seen + "-$key").takeLast(200)); continue }
             if (shut(b.side) || a.deals.any { it.p.coin == b.coin } || l.count { it.p.side == b.side } >= Ryzyk.BREAK_SAME || !Ryzyk.alive(b, p)) continue
-            val v = a.work(px); val n = whole(b.coin, Ryzyk.size(b, v, a.plan.risk, p), p); if (n == 0.0) continue; val x = Ryzyk.open(b, n, p, now, v, fee(b.coin))
+            val v = a.work(px); val n = whole(b.coin, Ryzyk.size(b, v, a.plan.risk, p) * part(b.side), p); if (n == 0.0) continue; val x = Ryzyk.open(b, n, p, now, v, fee(b.coin))
             val d = Deal(x, if (a.plan.real) Step.NEW else Step.OPEN, note = (if (b.base > 0) "Проштовхування: база ${b.base / 6} днів, межа ${px(b.level)}" else "Рівень ${px(b.level)}, ${touch(b.touches)}") + ", обсяг ×${num(b.volume, 1)}"); a = a.copy(cash = if (a.plan.real) a.cash else a.cash - x.paid, deals = a.deals + d, seen = (a.seen + key).takeLast(200)); events.tryEmit(AccountEvent.Enter(d, Ryzyk.leverage(x))) }
         put(a)
     }

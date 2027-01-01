@@ -25,23 +25,24 @@ import ua.radar.core.Vault
 import ua.radar.core.Way
 import kotlin.math.abs
 
-private const val HOW = "Перевірка на 2023–2026, ШІ щороку вчився лише на минулому. Руками: сон 1–9, запізнення 15 хвилин, комісії, спред і фандинг враховано, весь прибуток у роботі. "
-private const val LESS = " Правила обрано на цих самих роках, а монети взято з нинішнього топа, тож наживо чекайте помітно менше. Минуле не гарантує майбутнього."
-/** Історія за певної межі угод: угод на місяць, частка в плюс, далі для кожного ризику з RISKS — прибуток 2025, 2026 і найгірша просадка за 2023–2026, %. */
-internal class Past(val deals: Int, val plus: Int, val rows: List<Triple<Int, Int, Int>>)
+private const val HOW = "Перевірка на 2021–2026, ШІ щороку вчився лише на минулому. Руками: сон 1–9, запізнення 15 хвилин, комісії, спред і фандинг враховано, весь прибуток у роботі. "
+private const val LESS = " Правила обрано на 2023–2026, а монети взято з нинішнього топа, тож наживо чекайте помітно менше: чесніше дивитися на 2022. Минуле не гарантує майбутнього."
+/** Історія за певної межі угод: угод на місяць, частка в плюс, далі для кожного ризику з RISKS — прибуток за роки 2021…2026 і найгірша просадка за всі шість, %. */
+internal class Past(val deals: Int, val plus: Int, val rows: List<List<Int>>)
 internal val RISKS = listOf(.005, .01, .015, .02, .03, .04, .05)
-/** Номер у списку — межа угод водночас, 0 — без межі. Рахує navchannia/suddia/z7.py. */
+/** Номер у списку — межа угод водночас, 0 — без межі. Рахує navchannia/suddia/z25.py. */
 internal val PAST = listOf(
-    Past(62, 54, listOf(Triple(30, 72, 8), Triple(67, 189, 15), Triple(110, 376, 22), Triple(162, 656, 29), Triple(283, 1618, 41), Triple(427, 2506, 52), Triple(585, 4739, 61))),
-    Past(7, 53, listOf(Triple(4, 6, 4), Triple(9, 13, 7), Triple(13, 19, 11), Triple(18, 26, 14), Triple(27, 41, 20), Triple(36, 57, 26), Triple(45, 74, 32))),
-    Past(14, 52, listOf(Triple(14, 11, 4), Triple(28, 24, 7), Triple(45, 37, 11), Triple(63, 51, 14), Triple(103, 82, 20), Triple(150, 116, 26), Triple(205, 157, 32))),
-    Past(20, 51, listOf(Triple(17, 22, 5), Triple(35, 48, 10), Triple(55, 79, 15), Triple(78, 114, 19), Triple(129, 198, 28), Triple(188, 301, 35), Triple(265, 429, 41))),
-    Past(26, 50, listOf(Triple(21, 32, 5), Triple(45, 73, 11), Triple(73, 123, 16), Triple(105, 186, 20), Triple(180, 357, 29), Triple(271, 595, 37), Triple(380, 962, 45))))
+    Past(58, 54, listOf(listOf(27, 9, 39, 83, 30, 78, 8), listOf(59, 18, 89, 219, 67, 208, 16), listOf(97, 27, 154, 446, 110, 423, 24), listOf(144, 35, 240, 811, 162, 754, 31), listOf(263, 47, 468, 2213, 283, 1946, 45), listOf(426, 54, 819, 5356, 426, 3167, 57), listOf(639, 55, 1285, 11868, 583, 6296, 68))),
+    Past(7, 52, listOf(listOf(4, 2, 6, 4, 4, 5, 4), listOf(7, 4, 13, 8, 9, 11, 7), listOf(11, 6, 19, 12, 13, 17, 11), listOf(14, 8, 26, 17, 18, 23, 14), listOf(22, 12, 42, 25, 27, 35, 20), listOf(29, 16, 58, 33, 36, 47, 26), listOf(36, 19, 75, 42, 45, 61, 32))),
+    Past(14, 52, listOf(listOf(7, 3, 8, 15, 14, 15, 5), listOf(13, 7, 17, 32, 28, 31, 10), listOf(20, 10, 25, 51, 45, 49, 14), listOf(28, 13, 34, 73, 62, 69, 19), listOf(42, 18, 54, 123, 103, 115, 27), listOf(58, 23, 73, 184, 150, 170, 35), listOf(73, 26, 94, 259, 204, 239, 43))),
+    Past(20, 52, listOf(listOf(16, 11, 16, 20, 16, 20, 5), listOf(34, 23, 35, 43, 35, 42, 10), listOf(55, 35, 55, 69, 55, 68, 15), listOf(78, 49, 77, 99, 77, 97, 19), listOf(131, 77, 130, 170, 128, 165, 28), listOf(196, 109, 192, 260, 187, 243, 35), listOf(273, 143, 266, 370, 263, 339, 41))),
+    Past(26, 52, listOf(listOf(21, 11, 25, 23, 21, 32, 5), listOf(45, 22, 56, 49, 45, 71, 11), listOf(74, 34, 91, 80, 73, 121, 16), listOf(107, 47, 132, 115, 104, 181, 20), listOf(190, 73, 235, 201, 179, 344, 29), listOf(298, 101, 372, 309, 270, 577, 37), listOf(437, 129, 552, 440, 378, 942, 45))))
 private fun pc(r: Double) = num(r * 100, if (abs(r * 1000 % 10) < 1e-6) 0 else 1) + "%"
 /** Що показала історія саме за ваших налаштувань. */
-internal fun evidence(most: Int, risk: Double): String { val p = PAST[most.coerceIn(0, 4)]; val i = RISKS.indices.minByOrNull { abs(RISKS[it] - risk) }!!; val (a, b, d) = p.rows[i]; val lim = when (most) { 0 -> "Без межі угод"; 1 -> "Одна угода"; else -> "Не більше $most угод водночас" }; return HOW + "$lim, ризик ${pc(RISKS[i])}: 2025 +$a%, 2026 +$b%, найгірша просадка $d%. Близько ${p.deals} угод на місяць, ${p.plus}% у плюс." + LESS }
+internal fun evidence(most: Int, risk: Double): String { val p = PAST[most.coerceIn(0, 4)]; val i = RISKS.indices.minByOrNull { abs(RISKS[it] - risk) }!!; val r = p.rows[i]; val lim = when (most) { 0 -> "Без межі угод"; 1 -> "Одна угода"; else -> "Не більше $most угод водночас" }
+    return HOW + "$lim, ризик ${pc(RISKS[i])}: ${(0..5).joinToString(", ") { "${2021 + it} +${r[it]}%" }}. Найгірша просадка за шість років ${r[6]}%. Близько ${p.deals} угод на місяць, ${p.plus}% у плюс." + LESS }
 /** Найгірша просадка на історії для кожного ризику. */
-internal fun falls(most: Int) = RISKS.indices.joinToString(", ") { "${pc(RISKS[it])} → ${PAST[most.coerceIn(0, 4)].rows[it].third}%" }
+internal fun falls(most: Int) = RISKS.indices.joinToString(", ") { "${pc(RISKS[it])} → ${PAST[most.coerceIn(0, 4)].rows[it][6]}%" }
 private fun usd(x: Double) = num(x, 2) + " USDT"
 private fun tint(x: Double) = if (abs(x) < .005) Pal.muted else if (x > 0) Pal.up else Pal.down
 
@@ -52,7 +53,7 @@ internal fun BookScreen(mind: Mind) { val book = mind.book; val a by book.state.
     Card { T(if (a.plan.real) "Рахунок" else "Рахунок, на папері", 13.sp, Pal.muted); T(usd(work + a.safe), 30.sp, w = FontWeight.Bold); Spacer(Modifier.height(8.dp)); val g = work - a.monthStart
         Row { Fact("У роботі", num(work, 2), Modifier.weight(1f)); Fact("Сейф", num(a.safe, 2), Modifier.weight(1f)); Fact("Цей місяць", signed(g), Modifier.weight(1f), tint(g)) }; Spacer(Modifier.height(10.dp)); val t = a.plan.vault.monthly(work, a.monthStart, a.peak)
         T(if (t >= .01) "Якби місяць закінчився зараз, у сейф пішло б ${usd(t)}." else if (a.plan.vault.fromPeak && work < a.peak) "До нового максимуму ${usd(a.peak - work)}, доти сейф не чіпає роботу." else "Сейф поповниться наприкінці прибуткового місяця.", 13.sp, Pal.muted); if (a.drop > .005) T("Найбільша просадка ${share(a.drop)}", 13.sp, Pal.muted) }
-    val mk by mind.market.collectAsState(); mk?.regime?.let { r -> if (r == ua.radar.core.Zony.Regime.MIXED) Card { T("Ринок невизначений: нових угод не відкриваю", 16.sp, Pal.accent, FontWeight.SemiBold); T("BTC нижче 200-денної середньої, але недалеко від максимуму. На історії всі три джерела тут були збиткові. Відкриті угоди веду далі.", 13.sp, Pal.muted) } else if (r == ua.radar.core.Zony.Regime.DEEP) Card { T("Глибокий ведмежий ринок: SHORT не відкриваю", 16.sp, Pal.accent, FontWeight.SemiBold); T("BTC більш ніж удвічі нижче річного максимуму. SHORT тут на історії були збиткові, LONG беру.", 13.sp, Pal.muted) } }; val costs by mind.costs.collectAsState(); a.deals.sortedBy { when (it.step) { Step.CLOSE -> 0; Step.NEW -> 1; Step.OPEN -> 2 } }.forEach { d -> DealCard(book, d, px[d.p.coin] ?: d.p.entry, terms[d.p.coin] ?: 0.0, costs[d.p.coin], now) }
+    val mk by mind.market.collectAsState(); mk?.regime?.let { r -> if (r == ua.radar.core.Zony.Regime.MIXED) Card { T("Ринок невизначений: нових угод не відкриваю", 16.sp, Pal.accent, FontWeight.SemiBold); T("BTC нижче 200-денної середньої, але недалеко від максимуму. На історії всі три джерела тут були збиткові. Відкриті угоди веду далі.", 13.sp, Pal.muted) } else if (r == ua.radar.core.Zony.Regime.DEEP) Card { T("Глибокий ведмежий ринок: SHORT половинним обсягом", 16.sp, Pal.accent, FontWeight.SemiBold); T("BTC більш ніж удвічі нижче річного максимуму. SHORT тут окупилися лише в довгому падінні 2022 року, тому беру половину. Обсяг на картці вже зменшено. LONG звичайні.", 13.sp, Pal.muted) } }; val costs by mind.costs.collectAsState(); a.deals.sortedBy { when (it.step) { Step.CLOSE -> 0; Step.NEW -> 1; Step.OPEN -> 2 } }.forEach { d -> DealCard(book, d, px[d.p.coin] ?: d.p.entry, terms[d.p.coin] ?: 0.0, costs[d.p.coin], now) }
     if (a.plan.most > 0 && a.deals.size >= a.plan.most) T("Угод ${a.deals.size} з ${a.plan.most}: нові входи пропускаю, доки не звільниться місце.", 13.sp, Pal.accent)
     if (a.deals.any { it.step == Step.OPEN && it.p.way != Way.AI }) T("Стопи й тейки суддівських угод і пробоїв стоять на біржі. Не переносьте стоп у беззбиток.", 12.sp, Pal.muted)
     if (a.deals.isEmpty() && st.isEmpty()) Card { T(if (book.asleep(now)) "Ніч: нових угод немає" else "Чекаю сильного сигналу", 20.sp, w = FontWeight.Bold); T(if (book.asleep(now)) "Стопи на біржі працюють і вночі. Нові відповіді — з ${a.plan.sleep?.second}:00." else "${if (a.plan.most in 1..2) "Близько 14 угод на місяць." else "У середньому 2 угоди на день."} Щогодини перевіряю ${MIND_COINS.size} монет: прогноз ШІ, пробої та входи, які пропустив суддя.", 14.sp, Pal.muted) }
